@@ -39,6 +39,26 @@ export function createFakeSalesforceServer() {
     res.json({ isOutage });
   });
 
+  // Replication API: Get Updated records within timeframe
+  app.get('/services/data/v60.0/sobjects/updated', (req, res) => {
+    const { start, end } = req.query;
+    const records = Object.values(crmDb).map((r) => ({
+      recordId: r.recordId,
+      objectType: r.objectType,
+      occurredAt: new Date().toISOString(),
+      changedBy: r.owner || 'sales.rep@client.example',
+      changedFields: {
+        fullName: r.fullName,
+        phone: r.phone,
+        email: r.email,
+        city: r.city,
+        name: r.name,
+        status: r.status,
+      },
+    }));
+    res.json({ records, start, end });
+  });
+
   // REST API Record Update
   app.patch('/services/data/v60.0/sobjects/:objectType/:recordId', async (req, res) => {
     if (isOutage) {

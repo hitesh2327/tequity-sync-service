@@ -8,7 +8,8 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "dev": "tsx src/server.ts",
-    "demo": "tsx src/server.ts & sleep 3 && tsx src/demo.ts"
+    "demo": "tsx src/demo.ts",
+    "benchmark": "tsx src/benchmark.ts"
   },
   "keywords": [],
   "author": "Tequity",
