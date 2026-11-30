@@ -11,23 +11,25 @@
   - Authored `docs/DESIGN.md` covering all 12 mandatory sections.
   - Formulated the 6-hour outage arithmetic ($108,000 \div 75 = 24\text{ minutes}$).
   - Documented the 4 core edge-case rules.
+  - Committed baseline to git (`8cdbdd5`).
 
-- [ ] **Milestone 2: Database Schema & Core Domain Layer** (Peter Parker)
-  - Implement PostgreSQL schema DDL (`src/database/schema.sql`).
-  - Implement database client and connection pool (`src/database/db.ts`).
-  - Define shared TypeScript interfaces (`src/core/types.ts`).
+- [x] **Milestone 2: Database Schema & Core Domain Layer** (Peter Parker)
+  - Implemented PostgreSQL schema DDL (`src/database/schema.sql`).
+  - Implemented connection pool with automatic DNS resolution for cloud/local databases (`src/database/db.ts`).
+  - Defined shared TypeScript interfaces (`src/core/types.ts`).
 
-- [ ] **Milestone 3: Inbound Pipeline & Conflict Engine** (Peter Parker)
-  - Implement `inbound_events` idempotency gate (Rule 1: Duplicate no-op).
-  - Implement field-level merging & out-of-order rejection (Rule 2).
-  - Implement echo suppression & loop breaking (Rule 3).
+- [x] **Milestone 3: Inbound Pipeline & Conflict Engine** (Peter Parker)
+  - Implemented `sync_events` idempotency gate (Rule 1: Duplicate no-op).
+  - Implemented field-level merging & out-of-order rejection (Rule 2).
+  - Implemented echo suppression & loop breaking (Rule 3).
 
-- [ ] **Milestone 4: Outbound Engine & Outbox Worker** (Peter Parker)
-  - Implement transactional outbox queue repository.
-  - Implement token-bucket rate limiter ($\le 100\text{ req/s}$).
-  - Implement outage recovery worker with crash resilience (Rule 4).
+- [x] **Milestone 4: Outbound Engine & Outbox Worker** (Peter Parker)
+  - Implemented transactional outbox queue repository (`src/outbound/outboxService.ts`).
+  - Implemented token-bucket rate limiter enforcing $\le 100\text{ req/s}$ (`src/outbound/rateLimiter.ts`).
+  - Implemented outbox sync worker with exponential backoff and outage recovery (`src/outbound/syncWorker.ts`).
 
-- [ ] **Milestone 5: Verification Suite & Git Commit Pipeline** (Natasha Romanoff, Peter Parker)
-  - Build automated 4-rule test suite (`test/` / `src/demo.ts`).
-  - Validate against mock Salesforce CRM with artificial outage simulation.
-  - Commit atomically to `git@github.com:hitesh2327/tequity-sync-service.git`.
+- [x] **Milestone 5: Verification Suite & Git Commit Pipeline** (Natasha Romanoff, Peter Parker)
+  - Built automated 4-rule test suite (`src/demo.ts`).
+  - Built fake Salesforce CRM with outage toggle and webhook echo simulation (`src/salesforce/fakeCrmServer.ts`).
+  - Successfully verified all 4 non-negotiable rules and confirmed 3 health telemetry metrics.
+  - Compiled clean TypeScript build (`tsc` with 0 errors).
