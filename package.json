@@ -1,0 +1,33 @@
+{
+  "name": "tequity-round-1",
+  "version": "1.0.0",
+  "description": "Tequity Round 1 — Two-way sync of customer and contact records (Salesforce ↔ Portal)",
+  "main": "dist/server.js",
+  "type": "commonjs",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "dev": "tsx src/server.ts",
+    "demo": "tsx src/server.ts & sleep 3 && tsx src/demo.ts"
+  },
+  "keywords": [],
+  "author": "Tequity",
+  "license": "ISC",
+  "engines": {
+    "node": ">=26.0.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.20.7",
+    "@types/pg": "^8.11.10",
+    "ts-node": "^10.9.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  },
+  "dependencies": {
+    "dns2": "^3.1.1",
+    "dotenv": "^18.0.10",
+    "express": "^4.21.2",
+    "pg": "^8.13.1"
+  }
+}
