@@ -1,15 +1,40 @@
 import { bootstrapApp } from './server';
 import { getDb, closeDb } from './database/db';
 import { config } from './core/config';
+import { signWebhookPayload } from './core/security';
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+async function postSignedWebhook(payload: Record<string, unknown>) {
+  const bodyStr = JSON.stringify(payload);
+  return fetch(`http://localhost:${config.portalPort}/webhooks/salesforce`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Webhook-Signature': signWebhookPayload(bodyStr),
+    },
+    body: bodyStr,
+  });
+}
+
+async function postPortalEdit(payload: Record<string, unknown>, actor: string) {
+  return fetch(`http://localhost:${config.portalPort}/api/portal/records`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${config.portalAuthToken}`,
+      'X-Portal-User': actor,
+    },
+    body: JSON.stringify(payload),
+  });
+}
+
 async function runDemo() {
   console.log('================================================================');
   console.log('   TEQUITY ROUND 1: TWO-WAY SYNC AUTOMATED VERIFICATION SUITE   ');
-  console.log('   Testing 4 Non-Negotiable Rules & Rate-Limited Drain          ');
+  console.log('   Testing Security Gates + 4 Non-Negotiable Rules              ');
   console.log('================================================================\n');
 
   const { portalServer, fakeSfServer, syncWorker } = await bootstrapApp();
@@ -23,6 +48,42 @@ async function runDemo() {
 
   try {
     // -------------------------------------------------------------
+    // TEST 0: SECURITY HARDENING GATES
+    // -------------------------------------------------------------
+    console.log('>>> [TEST 0] SECURITY HARDENING GATES <<<');
+    const unsignedRes = await fetch(`http://localhost:${config.portalPort}/webhooks/salesforce`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ eventId: 'evt_unauth', recordId: '003_X', objectType: 'Contact', changedFields: { city: 'Delhi' } }),
+    });
+    const unsignedBody = await unsignedRes.json();
+    console.log(`Unsigned webhook -> HTTP ${unsignedRes.status}:`, unsignedBody);
+
+    const unauthPortalRes = await fetch(`http://localhost:${config.portalPort}/api/portal/records`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ recordId: '003_X', objectType: 'Contact', changedFields: { city: 'Delhi' } }),
+    });
+    const unauthPortalBody = await unauthPortalRes.json();
+    console.log(`Unauthenticated portal edit -> HTTP ${unauthPortalRes.status}:`, unauthPortalBody);
+
+    const badFieldRes = await postSignedWebhook({
+      eventId: 'evt_bad_field',
+      recordId: '003_TEST_CONTACT',
+      objectType: 'Contact',
+      occurredAt: '2026-11-02T10:00:00.000Z',
+      changedBy: 'sales.user@client.example',
+      changedFields: { sync_version: 999 },
+    });
+    const badFieldBody = await badFieldRes.json();
+    console.log(`Disallowed field key -> HTTP ${badFieldRes.status}:`, badFieldBody);
+
+    if (unsignedRes.status !== 401 || unauthPortalRes.status !== 401 || badFieldRes.status !== 400) {
+      throw new Error('FAIL: Security hardening gates did not reject invalid requests');
+    }
+    console.log('PASS: Security Gates Verified (HMAC, Bearer Auth, Field Allowlist)\n');
+
+    // -------------------------------------------------------------
     // RULE 1: DUPLICATE WEBHOOK IDEMPOTENCY
     // -------------------------------------------------------------
     console.log('>>> [TEST 1] RULE 1: DUPLICATE WEBHOOK IDEMPOTENCY <<<');
@@ -35,21 +96,11 @@ async function runDemo() {
       changedFields: { phone: '+919999999999' },
     };
 
-    // First delivery
-    const res1 = await fetch(`http://localhost:${config.portalPort}/webhooks/salesforce`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(duplicatePayload),
-    });
+    const res1 = await postSignedWebhook(duplicatePayload);
     const data1 = (await res1.json()) as any;
     console.log('Delivery 1 result:', data1);
 
-    // Duplicate delivery
-    const res2 = await fetch(`http://localhost:${config.portalPort}/webhooks/salesforce`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(duplicatePayload),
-    });
+    const res2 = await postSignedWebhook(duplicatePayload);
     const data2 = (await res2.json()) as any;
     console.log('Delivery 2 (Duplicate) result:', data2);
 
@@ -63,7 +114,6 @@ async function runDemo() {
     // RULE 2: OUT-OF-ORDER WEBHOOK DELIVERY RECONCILIATION
     // -------------------------------------------------------------
     console.log('>>> [TEST 2] RULE 2: OUT-OF-ORDER WEBHOOK RECONCILIATION <<<');
-    // Send newer event first: City = Noida at 11:30:20Z
     const newerEvent = {
       eventId: 'evt_order_002',
       recordId: '003_TEST_CONTACT',
@@ -72,13 +122,8 @@ async function runDemo() {
       changedBy: 'sales.user@client.example',
       changedFields: { city: 'Noida' },
     };
-    await fetch(`http://localhost:${config.portalPort}/webhooks/salesforce`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(newerEvent),
-    });
+    await postSignedWebhook(newerEvent);
 
-    // Send older event second: City = Delhi at 11:30:10Z (arrived 10s late)
     const olderEvent = {
       eventId: 'evt_order_001',
       recordId: '003_TEST_CONTACT',
@@ -87,15 +132,10 @@ async function runDemo() {
       changedBy: 'sales.user@client.example',
       changedFields: { city: 'Delhi' },
     };
-    const resOrder = await fetch(`http://localhost:${config.portalPort}/webhooks/salesforce`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(olderEvent),
-    });
+    const resOrder = await postSignedWebhook(olderEvent);
     const dataOrder = (await resOrder.json()) as any;
     console.log('Stale event processing result:', dataOrder);
 
-    // Verify contact in DB
     const contactCheck = await db.query(
       `SELECT city FROM contacts WHERE sf_id = '003_TEST_CONTACT'`
     );
@@ -120,7 +160,6 @@ async function runDemo() {
     // RULE 3: SYNC LOOP / ECHO SUPPRESSION
     // -------------------------------------------------------------
     console.log('>>> [TEST 3] RULE 3: LOOP PREVENTION & ECHO SUPPRESSION <<<');
-    // Portal user saves a change
     const portalEdit = {
       recordId: '003_TEST_CONTACT',
       objectType: 'Contact',
@@ -128,19 +167,13 @@ async function runDemo() {
       changedFields: { email: 'updated.finance@example.com' },
     };
 
-    const portalRes = await fetch(`http://localhost:${config.portalPort}/api/portal/records`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(portalEdit),
-    });
+    const portalRes = await postPortalEdit(portalEdit, 'finance.lead@client.example');
     const portalData = (await portalRes.json()) as any;
     console.log('Portal edit accepted, queued outbox item:', portalData.outboxId);
 
-    // Wait for sync worker to drain and fake CRM to echo webhook
     console.log('Waiting 1.5s for sync worker dispatch & echo webhook return...');
     await sleep(1500);
 
-    // Check outbox item status and total outbox rows
     const outboxCheck = await db.query(`SELECT status FROM outbox WHERE id = $1`, [
       portalData.outboxId,
     ]);
@@ -159,7 +192,6 @@ async function runDemo() {
     // RULE 4: 6-HOUR OUTAGE PERSISTENCE & CONTROLLED RATE DRAIN
     // -------------------------------------------------------------
     console.log('>>> [TEST 4] RULE 4: OUTAGE PERSISTENCE & RATE DRAIN <<<');
-    // 1. Trigger outage on Fake CRM
     console.log('[Step 1] Setting Fake Salesforce CRM into OUTAGE mode (503 Service Unavailable)...');
     await fetch(`http://localhost:${config.fakeSfPort}/crm/outage`, {
       method: 'POST',
@@ -167,28 +199,24 @@ async function runDemo() {
       body: JSON.stringify({ enabled: true }),
     });
 
-    // 2. Portal user makes 3 saves during outage
     console.log('[Step 2] Portal users save 3 edits during outage...');
     for (let i = 1; i <= 3; i++) {
-      await fetch(`http://localhost:${config.portalPort}/api/portal/records`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      await postPortalEdit(
+        {
           recordId: '003_TEST_CONTACT',
           objectType: 'Contact',
           editedBy: `user_${i}@client.example`,
           changedFields: { city: `City_Outage_${i}` },
-        }),
-      });
+        },
+        `user_${i}@client.example`
+      );
     }
 
-    // 3. Verify outbox backlog persists in database
     const pendingDuringOutage = await db.query(
       `SELECT COUNT(*) FROM outbox WHERE status = 'PENDING'`
     );
     console.log(`Pending outbox items persisted in PostgreSQL: ${pendingDuringOutage.rows[0].count}`);
 
-    // 4. Simulate CRM recovery
     console.log('[Step 3] Restoring Salesforce CRM health (Outage ends)...');
     await fetch(`http://localhost:${config.fakeSfPort}/crm/outage`, {
       method: 'POST',
@@ -196,10 +224,8 @@ async function runDemo() {
       body: JSON.stringify({ enabled: false }),
     });
 
-    // Reset next_retry_at on pending items so worker drains them immediately
     await db.query(`UPDATE outbox SET next_retry_at = clock_timestamp() WHERE status = 'PENDING'`);
 
-    // 5. Allow worker to drain with rate limiting
     console.log('[Step 4] Observing rate-limited outbox queue drain...');
     const startTime = Date.now();
     let remainingPending = 3;
@@ -225,7 +251,7 @@ async function runDemo() {
     console.log('System Health Metrics:', metrics);
 
     console.log('\n================================================================');
-    console.log('   ALL 4 NON-NEGOTIABLE VERIFICATION CHECKS PASSED PERFECTLY!   ');
+    console.log('   ALL SECURITY GATES & 4 VERIFICATION CHECKS PASSED PERFECTLY! ');
     console.log('================================================================\n');
   } finally {
     syncWorker.stop();

@@ -4,12 +4,39 @@ import { checkAndRecordEvent } from './idempotency';
 import { applyInboundChange } from './conflictEngine';
 import { InboundWebhookPayload } from '../core/types';
 import { config } from '../core/config';
+import {
+  resolveTableName,
+  validateChangedFields,
+  verifyWebhookSignature,
+} from '../core/security';
 
 export async function handleSalesforceWebhook(req: Request, res: Response) {
+  const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
+  const sig = req.header('x-webhook-signature');
+  if (!rawBody || !verifyWebhookSignature(rawBody, sig)) {
+    return res.status(401).json({ error: 'Invalid or missing webhook signature' });
+  }
+
   const payload = req.body as InboundWebhookPayload;
 
-  if (!payload || !payload.eventId || !payload.recordId || !payload.objectType || !payload.changedFields) {
+  if (
+    !payload ||
+    !payload.eventId ||
+    !payload.recordId ||
+    !payload.objectType ||
+    !payload.changedFields ||
+    typeof payload.changedFields !== 'object'
+  ) {
     return res.status(400).json({ error: 'Missing required webhook fields' });
+  }
+
+  if (!resolveTableName(payload.objectType)) {
+    return res.status(400).json({ error: `Unsupported objectType: ${payload.objectType}` });
+  }
+
+  const invalidFields = validateChangedFields(payload.objectType, payload.changedFields);
+  if (invalidFields.length > 0) {
+    return res.status(400).json({ error: 'Disallowed fields in payload', invalidFields });
   }
 
   const db = await getDb();

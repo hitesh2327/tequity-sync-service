@@ -1,5 +1,6 @@
 import { PoolClient } from 'pg';
 import { InboundWebhookPayload } from '../core/types';
+import { resolveAllowedColumn, resolveTableName } from '../core/security';
 
 export interface ApplyFieldResult {
   appliedFields: string[];
@@ -15,7 +16,10 @@ export async function applyInboundChange(
   const appliedFields: string[] = [];
   const skippedFields: string[] = [];
 
-  const table = objectType === 'Customer' ? 'customers' : 'contacts';
+  const table = resolveTableName(objectType);
+  if (!table) {
+    throw new Error(`Unsupported objectType: ${objectType}`);
+  }
 
   // Ensure record row exists
   if (objectType === 'Customer') {
@@ -74,10 +78,10 @@ export async function applyInboundChange(
     );
 
     if (isNewer) {
-      // Map field name to column name
-      let colName = field;
-      if (field === 'fullName') colName = 'full_name';
-      if (field === 'customer') colName = 'customer_sf_id';
+      const colName = resolveAllowedColumn(objectType, field);
+      if (!colName) {
+        throw new Error(`Disallowed field "${field}" for ${objectType}`);
+      }
 
       await client.query(
         `UPDATE ${table} 

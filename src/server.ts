@@ -8,6 +8,7 @@ import { SalesforceClient } from './salesforce/sfdcClient';
 import { OutboxSyncWorker } from './outbound/syncWorker';
 import { createFakeSalesforceServer } from './salesforce/fakeCrmServer';
 import { getSystemMetrics } from './telemetry/metrics';
+import { createIpRateLimiter, resolveTableName, verifyPortalAuth } from './core/security';
 
 export async function bootstrapApp() {
   // 1. Initialize Database Schema
@@ -16,7 +17,15 @@ export async function bootstrapApp() {
 
   // 2. Setup Portal Express Server
   const portalApp = express();
-  portalApp.use(express.json());
+  portalApp.use(
+    express.json({
+      limit: '64kb',
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
+      },
+    })
+  );
+  portalApp.use(createIpRateLimiter(config.ingressRateLimitMax, 60_000));
 
   portalApp.post('/webhooks/salesforce', handleSalesforceWebhook);
   portalApp.post('/api/portal/records', handlePortalEdit);
@@ -30,8 +39,14 @@ export async function bootstrapApp() {
   });
 
   portalApp.get('/records/:objectType/:recordId', async (req, res) => {
+    if (!verifyPortalAuth(req)) {
+      return res.status(401).json({ error: 'Unauthorized: invalid or missing portal token' });
+    }
     const { objectType, recordId } = req.params;
-    const table = objectType === 'Customer' ? 'customers' : 'contacts';
+    const table = resolveTableName(objectType);
+    if (!table) {
+      return res.status(400).json({ error: `Unsupported objectType: ${objectType}` });
+    }
     const db = await getDb();
     const entity = await db.query(`SELECT * FROM ${table} WHERE sf_id = $1`, [recordId]);
     const history = await db.query(

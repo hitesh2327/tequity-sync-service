@@ -1,5 +1,6 @@
 import express from 'express';
 import { config } from '../core/config';
+import { signWebhookPayload } from '../core/security';
 
 export function createFakeSalesforceServer() {
   const app = express();
@@ -89,10 +90,14 @@ export function createFakeSalesforceServer() {
     // Asynchronously dispatch webhook echo to portal
     setTimeout(async () => {
       try {
+        const bodyStr = JSON.stringify(echoPayload);
         await fetch(`http://localhost:${config.portalPort}/webhooks/salesforce`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(echoPayload),
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Webhook-Signature': signWebhookPayload(bodyStr),
+          },
+          body: bodyStr,
         });
       } catch {
         // Ignored in test if portal is shutting down
@@ -106,10 +111,14 @@ export function createFakeSalesforceServer() {
   app.post('/crm/emit-webhook', async (req, res) => {
     const payload = req.body;
     try {
+      const bodyStr = JSON.stringify(payload);
       const resp = await fetch(`http://localhost:${config.portalPort}/webhooks/salesforce`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Webhook-Signature': signWebhookPayload(bodyStr),
+        },
+        body: bodyStr,
       });
       const data = await resp.json();
       return res.status(resp.status).json(data);

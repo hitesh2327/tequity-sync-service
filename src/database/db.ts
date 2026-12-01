@@ -32,7 +32,7 @@ async function createPool(): Promise<Pool> {
     database: url.pathname.replace(/^\//, ''),
     ssl: isLocal ? false : {
       servername: url.hostname,
-      rejectUnauthorized: false
+      rejectUnauthorized: true
     },
     max: 20,
     idleTimeoutMillis: 30000,

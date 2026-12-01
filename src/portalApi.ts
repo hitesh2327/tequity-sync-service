@@ -2,16 +2,42 @@ import { Request, Response } from 'express';
 import { getDb } from './database/db';
 import { enqueueOutbox } from './outbound/outboxService';
 import { PortalEditPayload } from './core/types';
+import {
+  resolveAllowedColumn,
+  resolveTableName,
+  validateChangedFields,
+  verifyPortalAuth,
+} from './core/security';
 
 export async function handlePortalEdit(req: Request, res: Response) {
+  const authenticatedActor = verifyPortalAuth(req);
+  if (!authenticatedActor) {
+    return res.status(401).json({ error: 'Unauthorized: invalid or missing portal token' });
+  }
+
   const payload = req.body as PortalEditPayload;
 
-  if (!payload || !payload.recordId || !payload.objectType || !payload.changedFields) {
+  if (
+    !payload ||
+    !payload.recordId ||
+    !payload.objectType ||
+    !payload.changedFields ||
+    typeof payload.changedFields !== 'object'
+  ) {
     return res.status(400).json({ error: 'Missing required portal edit fields' });
   }
 
-  const { recordId, objectType, editedBy, changedFields, expectedVersion } = payload;
-  const table = objectType === 'Customer' ? 'customers' : 'contacts';
+  const { recordId, objectType, changedFields, expectedVersion } = payload;
+  const editedBy = authenticatedActor;
+  const table = resolveTableName(objectType);
+  if (!table) {
+    return res.status(400).json({ error: `Unsupported objectType: ${objectType}` });
+  }
+
+  const invalidFields = validateChangedFields(objectType, changedFields);
+  if (invalidFields.length > 0) {
+    return res.status(400).json({ error: 'Disallowed fields in payload', invalidFields });
+  }
 
   const db = await getDb();
   const client = await db.connect();
@@ -59,9 +85,10 @@ export async function handlePortalEdit(req: Request, res: Response) {
 
     // 2. Apply field changes and log history
     for (const [field, newVal] of Object.entries(changedFields)) {
-      let colName = field;
-      if (field === 'fullName') colName = 'full_name';
-      if (field === 'customer') colName = 'customer_sf_id';
+      const colName = resolveAllowedColumn(objectType, field);
+      if (!colName) {
+        throw new Error(`Disallowed field "${field}" for ${objectType}`);
+      }
 
       // Record in field_history
       await client.query(

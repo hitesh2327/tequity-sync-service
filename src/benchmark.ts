@@ -1,6 +1,7 @@
 import { bootstrapApp } from './server';
 import { getDb, closeDb } from './database/db';
 import { config } from './core/config';
+import { signWebhookPayload } from './core/security';
 
 interface LatencyStats {
   count: number;
@@ -158,10 +159,14 @@ async function runBenchmark() {
         }
 
         const t0 = performance.now();
+        const bodyStr = JSON.stringify(payload);
         const resp = await fetch(`http://localhost:${config.portalPort}/webhooks/salesforce`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Webhook-Signature': signWebhookPayload(bodyStr),
+          },
+          body: bodyStr,
         });
         const t1 = performance.now();
         latencies.push(t1 - t0);
